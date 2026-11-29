@@ -1,6 +1,7 @@
 package com.attendai.core.auth.config;
 
 import com.attendai.core.auth.filter.JwtAuthenticationFilter;
+import com.attendai.core.auth.filter.MustChangePasswordFilter;
 import com.attendai.core.auth.service.JwtService;
 import com.attendai.core.common.response.ApiResponse;
 import com.attendai.core.common.response.ErrorResponse;
@@ -97,6 +98,8 @@ public class SecurityConfig {
             chain.addFilterBefore(stationAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
         }
         chain.addFilterBefore(jwtAuthenticationFilter(), UsernamePasswordAuthenticationFilter.class);
+        // MustChangePasswordFilter runs after JWT filter so it can see the authenticated user
+        chain.addFilterAfter(mustChangePasswordFilter(), JwtAuthenticationFilter.class);
 
         return http.build();
     }
@@ -104,6 +107,11 @@ public class SecurityConfig {
     @Bean
     public JwtAuthenticationFilter jwtAuthenticationFilter() {
         return new JwtAuthenticationFilter(jwtService);
+    }
+
+    @Bean
+    public MustChangePasswordFilter mustChangePasswordFilter() {
+        return new MustChangePasswordFilter(objectMapper);
     }
 
     @Bean

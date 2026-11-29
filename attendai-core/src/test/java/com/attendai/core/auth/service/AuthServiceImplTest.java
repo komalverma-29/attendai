@@ -29,8 +29,10 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -74,7 +76,7 @@ class AuthServiceImplTest {
         when(userService.findByEmailForAuth("a@b.com")).thenReturn(Optional.of(user));
         when(roleService.findRolesByUserId(1L)).thenReturn(List.of());
         when(permissionService.findPermissionCodesByUserId(1L)).thenReturn(List.of());
-        when(jwtService.generateAccessToken(anyLong(), anyString(), any(), any())).thenReturn("access-token");
+        when(jwtService.generateAccessToken(anyLong(), anyString(), any(), any(), anyBoolean())).thenReturn("access-token");
         when(jwtService.generateRefreshToken(anyLong())).thenReturn("refresh-token");
         when(jwtService.getAccessTokenExpirySeconds()).thenReturn(900L);
         when(refreshTokenRepository.countActiveByUserId(anyLong(), any())).thenReturn(0L);
@@ -159,7 +161,7 @@ class AuthServiceImplTest {
         when(userService.findByIdForAuth(1L)).thenReturn(Optional.of(user));
         when(roleService.findRolesByUserId(1L)).thenReturn(List.of());
         when(permissionService.findPermissionCodesByUserId(1L)).thenReturn(List.of());
-        when(jwtService.generateAccessToken(anyLong(), anyString(), any(), any())).thenReturn("new-access");
+        when(jwtService.generateAccessToken(anyLong(), anyString(), any(), any(), anyBoolean())).thenReturn("new-access");
         when(jwtService.generateRefreshToken(anyLong())).thenReturn("new-refresh");
         when(jwtService.getAccessTokenExpirySeconds()).thenReturn(900L);
         when(refreshTokenRepository.countActiveByUserId(anyLong(), any())).thenReturn(0L);
@@ -346,5 +348,122 @@ class AuthServiceImplTest {
         authService.requestPasswordReset(req);
 
         verify(notificationService, never()).send(any());
+    }
+
+    // -------------------------------------------------------------------------
+    // mustChangePassword flag in login / refresh responses
+    // -------------------------------------------------------------------------
+
+    @Test
+    void login_shouldReturnMustChangePasswordTrue_whenUserMustChangePw() {
+        String rawPassword = "Password1";
+        String hash = passwordEncoder.encode(rawPassword);
+        // mustChangePassword = true
+        var user = new UserAuthProjection(1L, "new@example.com", hash, "ACTIVE", true);
+
+        when(userService.findByEmailForAuth("new@example.com")).thenReturn(Optional.of(user));
+        when(roleService.findRolesByUserId(1L)).thenReturn(List.of());
+        when(permissionService.findPermissionCodesByUserId(1L)).thenReturn(List.of());
+        when(jwtService.generateAccessToken(anyLong(), anyString(), any(), any(), eq(true)))
+                .thenReturn("access-mcp");
+        when(jwtService.generateRefreshToken(anyLong())).thenReturn("refresh-mcp");
+        when(jwtService.getAccessTokenExpirySeconds()).thenReturn(900L);
+        when(refreshTokenRepository.countActiveByUserId(anyLong(), any())).thenReturn(0L);
+
+        LoginRequest req = new LoginRequest();
+        req.setEmail("new@example.com");
+        req.setPassword(rawPassword);
+
+        var result = authService.login(req, "127.0.0.1");
+
+        assertThat(result.isMustChangePassword()).isTrue();
+    }
+
+    @Test
+    void login_shouldReturnMustChangePasswordFalse_whenRegularUser() {
+        String rawPassword = "Password1";
+        String hash = passwordEncoder.encode(rawPassword);
+        // mustChangePassword = false
+        var user = new UserAuthProjection(2L, "regular@example.com", hash, "ACTIVE", false);
+
+        when(userService.findByEmailForAuth("regular@example.com")).thenReturn(Optional.of(user));
+        when(roleService.findRolesByUserId(2L)).thenReturn(List.of());
+        when(permissionService.findPermissionCodesByUserId(2L)).thenReturn(List.of());
+        when(jwtService.generateAccessToken(anyLong(), anyString(), any(), any(), eq(false)))
+                .thenReturn("access-normal");
+        when(jwtService.generateRefreshToken(anyLong())).thenReturn("refresh-normal");
+        when(jwtService.getAccessTokenExpirySeconds()).thenReturn(900L);
+        when(refreshTokenRepository.countActiveByUserId(anyLong(), any())).thenReturn(0L);
+
+        LoginRequest req = new LoginRequest();
+        req.setEmail("regular@example.com");
+        req.setPassword(rawPassword);
+
+        var result = authService.login(req, "127.0.0.1");
+
+        assertThat(result.isMustChangePassword()).isFalse();
+    }
+
+    @Test
+    void refresh_shouldReturnMustChangePasswordTrue_whenUserStillMustChange() {
+        String rawToken = "refresh-mcp";
+        String hash = AuthServiceImpl.sha256Hex(rawToken);
+
+        var stored = RefreshToken.builder()
+                .userId(3L)
+                .tokenHash(hash)
+                .expiresAt(LocalDateTime.now().plusDays(7))
+                .build();
+
+        // mustChangePassword = true (password not yet changed)
+        var user = new UserAuthProjection(3L, "mcp@example.com", "hash", "ACTIVE", true);
+
+        when(refreshTokenRepository.findByTokenHash(hash)).thenReturn(Optional.of(stored));
+        when(userService.findByIdForAuth(3L)).thenReturn(Optional.of(user));
+        when(roleService.findRolesByUserId(3L)).thenReturn(List.of());
+        when(permissionService.findPermissionCodesByUserId(3L)).thenReturn(List.of());
+        when(jwtService.generateAccessToken(anyLong(), anyString(), any(), any(), eq(true)))
+                .thenReturn("new-access-mcp");
+        when(jwtService.generateRefreshToken(anyLong())).thenReturn("new-refresh-mcp");
+        when(jwtService.getAccessTokenExpirySeconds()).thenReturn(900L);
+        when(refreshTokenRepository.countActiveByUserId(anyLong(), any())).thenReturn(0L);
+
+        RefreshRequest req = new RefreshRequest();
+        req.setRefreshToken(rawToken);
+        var result = authService.refresh(req);
+
+        assertThat(result.isMustChangePassword()).isTrue();
+    }
+
+    @Test
+    void refresh_shouldReturnMustChangePasswordFalse_afterPasswordChanged() {
+        String rawToken = "refresh-after-change";
+        String hash = AuthServiceImpl.sha256Hex(rawToken);
+
+        var stored = RefreshToken.builder()
+                .userId(4L)
+                .tokenHash(hash)
+                .expiresAt(LocalDateTime.now().plusDays(7))
+                .build();
+
+        // mustChangePassword = false (password was changed, DB reflects it)
+        var user = new UserAuthProjection(4L, "changed@example.com", "hash", "ACTIVE", false);
+
+        when(refreshTokenRepository.findByTokenHash(hash)).thenReturn(Optional.of(stored));
+        when(userService.findByIdForAuth(4L)).thenReturn(Optional.of(user));
+        when(roleService.findRolesByUserId(4L)).thenReturn(List.of());
+        when(permissionService.findPermissionCodesByUserId(4L)).thenReturn(List.of());
+        when(jwtService.generateAccessToken(anyLong(), anyString(), any(), any(), eq(false)))
+                .thenReturn("new-access-normal");
+        when(jwtService.generateRefreshToken(anyLong())).thenReturn("new-refresh-normal");
+        when(jwtService.getAccessTokenExpirySeconds()).thenReturn(900L);
+        when(refreshTokenRepository.countActiveByUserId(anyLong(), any())).thenReturn(0L);
+
+        RefreshRequest req = new RefreshRequest();
+        req.setRefreshToken(rawToken);
+        var result = authService.refresh(req);
+
+        // After password change and token refresh, flag clears
+        assertThat(result.isMustChangePassword()).isFalse();
     }
 }

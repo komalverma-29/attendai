@@ -108,7 +108,8 @@ public class AuthServiceImpl implements AuthService {
         List<String> permCodes = permissionService.findPermissionCodesByUserId(user.id());
 
         // Issue tokens
-        String accessToken  = jwtService.generateAccessToken(user.id(), user.email(), roleCodes, permCodes);
+        String accessToken  = jwtService.generateAccessToken(user.id(), user.email(), roleCodes, permCodes,
+                user.mustChangePassword());
         String rawRefresh   = jwtService.generateRefreshToken(user.id());
         storeRefreshToken(user.id(), rawRefresh);
 
@@ -128,6 +129,7 @@ public class AuthServiceImpl implements AuthService {
                 .accessToken(accessToken)
                 .refreshToken(rawRefresh)
                 .expiresIn(jwtService.getAccessTokenExpirySeconds())
+                .mustChangePassword(user.mustChangePassword())
                 .build();
     }
 
@@ -179,7 +181,8 @@ public class AuthServiceImpl implements AuthService {
         List<String> roleCodes = roleService.findRolesByUserId(userId).stream().map(r -> r.code()).toList();
         List<String> permCodes = permissionService.findPermissionCodesByUserId(userId);
 
-        String newAccessToken  = jwtService.generateAccessToken(userId, user.email(), roleCodes, permCodes);
+        String newAccessToken  = jwtService.generateAccessToken(userId, user.email(), roleCodes, permCodes,
+                user.mustChangePassword());
         String newRawRefresh   = jwtService.generateRefreshToken(userId);
         storeRefreshToken(userId, newRawRefresh);
 
@@ -194,6 +197,7 @@ public class AuthServiceImpl implements AuthService {
                 .accessToken(newAccessToken)
                 .refreshToken(newRawRefresh)
                 .expiresIn(jwtService.getAccessTokenExpirySeconds())
+                .mustChangePassword(user.mustChangePassword())
                 .build();
     }
 

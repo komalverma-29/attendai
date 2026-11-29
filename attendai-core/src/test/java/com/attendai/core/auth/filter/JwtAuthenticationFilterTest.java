@@ -97,4 +97,83 @@ class JwtAuthenticationFilterTest {
 
         verify(filterChain).doFilter(request, response);
     }
+
+    // =========================================================================
+    // mustChangePassword claim handling
+    // =========================================================================
+
+    @Test
+    void doFilterInternal_shouldSetMustChangePasswordAuthority_whenFlagTrueInToken() throws Exception {
+        Claims claims = new DefaultClaims(Map.of(
+                "sub", "10",
+                "email", "newuser@example.com",
+                "permissions", List.of("SCHOOL_ADMIN_READ"),
+                "mustChangePw", true));
+
+        when(request.getHeader("Authorization")).thenReturn("Bearer must-change-token");
+        when(jwtService.validateToken("must-change-token")).thenReturn(Optional.of(claims));
+        when(jwtService.extractUserId(claims)).thenReturn(10L);
+        when(jwtService.extractMustChangePassword(claims)).thenReturn(true);
+        // extractPermissions should NOT be called for mustChangePassword users
+
+        filter.doFilterInternal(request, response, filterChain);
+
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        assertThat(auth).isNotNull();
+        assertThat(auth.getPrincipal()).isEqualTo(10L);
+        // Authority list must contain ONLY the sentinel
+        assertThat(auth.getAuthorities())
+                .extracting("authority")
+                .containsExactly(JwtAuthenticationFilter.MUST_CHANGE_PASSWORD_AUTHORITY);
+        // Normal permissions must NOT be present
+        assertThat(auth.getAuthorities())
+                .extracting("authority")
+                .doesNotContain("SCHOOL_ADMIN_READ");
+    }
+
+    @Test
+    void doFilterInternal_shouldSetNormalAuthorities_whenFlagFalseInToken() throws Exception {
+        Claims claims = new DefaultClaims(Map.of(
+                "sub", "5",
+                "email", "a@b.com",
+                "permissions", List.of("SCHOOL_STUDENT_READ"),
+                "mustChangePw", false));
+
+        when(request.getHeader("Authorization")).thenReturn("Bearer normal-token");
+        when(jwtService.validateToken("normal-token")).thenReturn(Optional.of(claims));
+        when(jwtService.extractUserId(claims)).thenReturn(5L);
+        when(jwtService.extractMustChangePassword(claims)).thenReturn(false);
+        when(jwtService.extractPermissions(claims)).thenReturn(List.of("SCHOOL_STUDENT_READ"));
+
+        filter.doFilterInternal(request, response, filterChain);
+
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        assertThat(auth).isNotNull();
+        assertThat(auth.getAuthorities())
+                .extracting("authority")
+                .containsExactly("SCHOOL_STUDENT_READ")
+                .doesNotContain(JwtAuthenticationFilter.MUST_CHANGE_PASSWORD_AUTHORITY);
+    }
+
+    @Test
+    void doFilterInternal_shouldNotSetMustChangePwAuthority_whenClaimAbsent() throws Exception {
+        // Token without the mustChangePw claim (old token format)
+        Claims claims = new DefaultClaims(Map.of(
+                "sub", "5",
+                "email", "a@b.com",
+                "permissions", List.of("SCHOOL_STUDENT_READ")));
+
+        when(request.getHeader("Authorization")).thenReturn("Bearer old-token");
+        when(jwtService.validateToken("old-token")).thenReturn(Optional.of(claims));
+        when(jwtService.extractUserId(claims)).thenReturn(5L);
+        when(jwtService.extractMustChangePassword(claims)).thenReturn(false); // default
+        when(jwtService.extractPermissions(claims)).thenReturn(List.of("SCHOOL_STUDENT_READ"));
+
+        filter.doFilterInternal(request, response, filterChain);
+
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        assertThat(auth.getAuthorities())
+                .extracting("authority")
+                .doesNotContain(JwtAuthenticationFilter.MUST_CHANGE_PASSWORD_AUTHORITY);
+    }
 }

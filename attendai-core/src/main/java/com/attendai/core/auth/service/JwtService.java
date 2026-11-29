@@ -43,12 +43,13 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class JwtService {
 
-    private static final String CLAIM_EMAIL       = "email";
-    private static final String CLAIM_ROLES       = "roles";
-    private static final String CLAIM_PERMISSIONS = "permissions";
-    private static final String CLAIM_TOKEN_TYPE  = "type";
-    private static final String TYPE_ACCESS       = "access";
-    private static final String TYPE_REFRESH      = "refresh";
+    private static final String CLAIM_EMAIL         = "email";
+    private static final String CLAIM_ROLES         = "roles";
+    private static final String CLAIM_PERMISSIONS   = "permissions";
+    private static final String CLAIM_TOKEN_TYPE    = "type";
+    private static final String CLAIM_MUST_CHANGE_PW = "mustChangePw";
+    private static final String TYPE_ACCESS         = "access";
+    private static final String TYPE_REFRESH        = "refresh";
 
     /** Clock-skew tolerance in seconds (30 s). */
     private static final long CLOCK_SKEW_SECONDS = 30L;
@@ -77,14 +78,16 @@ public class JwtService {
     /**
      * Generates a signed JWT access token.
      *
-     * @param userId      the user's surrogate ID
-     * @param email       the user's email address
-     * @param roles       list of role codes to embed
-     * @param permissions list of permission codes to embed
+     * @param userId           the user's surrogate ID
+     * @param email            the user's email address
+     * @param roles            list of role codes to embed
+     * @param permissions      list of permission codes to embed
+     * @param mustChangePassword whether the user must change password before normal API access
      * @return signed JWT string
      */
     public String generateAccessToken(Long userId, String email,
-                                      List<String> roles, List<String> permissions) {
+                                      List<String> roles, List<String> permissions,
+                                      boolean mustChangePassword) {
         Instant now = Instant.now();
         Instant expiry = now.plusSeconds(jwtProperties.getAccessTokenExpiry());
 
@@ -94,10 +97,20 @@ public class JwtService {
                 .claim(CLAIM_ROLES, roles)
                 .claim(CLAIM_PERMISSIONS, permissions)
                 .claim(CLAIM_TOKEN_TYPE, TYPE_ACCESS)
+                .claim(CLAIM_MUST_CHANGE_PW, mustChangePassword)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiry))
                 .signWith(signingKey)
                 .compact();
+    }
+
+    /**
+     * Backwards-compatible overload without mustChangePassword (defaults to false).
+     * Retained for callers that pre-date the mustChangePassword flag.
+     */
+    public String generateAccessToken(Long userId, String email,
+                                      List<String> roles, List<String> permissions) {
+        return generateAccessToken(userId, email, roles, permissions, false);
     }
 
     /**
@@ -210,5 +223,17 @@ public class JwtService {
      */
     public long getAccessTokenExpirySeconds() {
         return jwtProperties.getAccessTokenExpiry();
+    }
+
+    /**
+     * Extracts the {@code mustChangePw} claim from the access token.
+     * Returns {@code false} if the claim is absent (tokens issued before this feature).
+     *
+     * @param claims the parsed token claims
+     * @return true when the user must change their password before normal API access
+     */
+    public boolean extractMustChangePassword(Claims claims) {
+        Boolean flag = claims.get(CLAIM_MUST_CHANGE_PW, Boolean.class);
+        return Boolean.TRUE.equals(flag);
     }
 }

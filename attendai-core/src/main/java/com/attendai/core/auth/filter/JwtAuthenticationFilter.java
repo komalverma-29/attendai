@@ -38,6 +38,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final String BEARER_PREFIX = "Bearer ";
 
+    /** Authority granted to users who must change their password before normal API access. */
+    static final String MUST_CHANGE_PASSWORD_AUTHORITY = "MUST_CHANGE_PASSWORD";
+
     private final JwtService jwtService;
 
     @Override
@@ -63,10 +66,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private void authenticate(Claims claims) {
         try {
             Long userId = jwtService.extractUserId(claims);
-            List<SimpleGrantedAuthority> authorities = jwtService.extractPermissions(claims)
-                    .stream()
-                    .map(SimpleGrantedAuthority::new)
-                    .toList();
+            boolean mustChangePw = jwtService.extractMustChangePassword(claims);
+
+            List<SimpleGrantedAuthority> authorities;
+            if (mustChangePw) {
+                // User must change password first — grant only the special sentinel authority.
+                // All normal API endpoints will be blocked by MustChangePasswordFilter.
+                authorities = List.of(new SimpleGrantedAuthority(MUST_CHANGE_PASSWORD_AUTHORITY));
+            } else {
+                authorities = jwtService.extractPermissions(claims)
+                        .stream()
+                        .map(SimpleGrantedAuthority::new)
+                        .toList();
+            }
 
             UsernamePasswordAuthenticationToken auth =
                     new UsernamePasswordAuthenticationToken(userId, null, authorities);

@@ -80,3 +80,30 @@ management:
   endpoint:
     health:
       show-details: never
+
+# --------------------------------------------------------------------------------------
+# Bootstrap: First-administrator provisioning (opt-in, off by default)
+#
+# Enable this section to provision the initial system administrator on a fresh database.
+# Set via environment variables — NEVER commit real credentials to source control.
+#
+# Required environment variables to activate bootstrap:
+#   ATTENDAI_BOOTSTRAP_ENABLED=true
+#   ATTENDAI_BOOTSTRAP_ADMIN_EMAIL=admin@yourorganisation.com
+#   ATTENDAI_BOOTSTRAP_ADMIN_PASSWORD=<strong-password>
+#
+# Optional:
+#   ATTENDAI_BOOTSTRAP_ADMIN_FIRST_NAME=System
+#   ATTENDAI_BOOTSTRAP_ADMIN_LAST_NAME=Administrator
+#   ATTENDAI_BOOTSTRAP_ADMIN_USERNAME=sysadmin
+#
+# The bootstrap account is created with mustChangePassword=true.
+# Change the password on the first login and then set ATTENDAI_BOOTSTRAP_ENABLED=false.
+# --------------------------------------------------------------------------------------
+  bootstrap:
+    enabled: ${ATTENDAI_BOOTSTRAP_ENABLED:false}
+    admin-email: ${ATTENDAI_BOOTSTRAP_ADMIN_EMAIL:}
+    admin-password: ${ATTENDAI_BOOTSTRAP_ADMIN_PASSWORD:}
+    admin-first-name: ${ATTENDAI_BOOTSTRAP_ADMIN_FIRST_NAME:System}
+    admin-last-name: ${ATTENDAI_BOOTSTRAP_ADMIN_LAST_NAME:Administrator}
+    admin-username: ${ATTENDAI_BOOTSTRAP_ADMIN_USERNAME:}

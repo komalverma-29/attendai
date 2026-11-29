@@ -1,0 +1,30 @@
+# =============================================================================
+# AttendAI Core — Development Profile Overrides
+#
+# This file is activated with: --spring.profiles.active=dev
+# or by setting the environment variable: SPRING_PROFILES_ACTIVE=dev
+#
+# PURPOSE: Convenience defaults for local development only.
+# WARNING: The bootstrap credentials below are FOR LOCAL DEVELOPMENT ONLY.
+#          They must NEVER be used in staging or production environments.
+#          Never commit real credentials here.
+# =============================================================================
+
+attendai:
+  security:
+    # Lower BCrypt work factor for faster test/dev startup.
+    # Production MUST use the default of 12 (set in application.yml).
+    bcrypt-strength: 4
+
+  bootstrap:
+    # Bootstrap is PRE-ENABLED in the dev profile for convenience.
+    # This allows a fresh local database to be ready immediately.
+    #
+    # The credentials below are intentionally weak dev-only values.
+    # Change the password on first login even in development.
+    enabled: true
+    admin-email: admin@attendai.dev
+    admin-password: DevAdmin1!
+    admin-first-name: Dev
+    admin-last-name: Admin
+    admin-username: devadmin

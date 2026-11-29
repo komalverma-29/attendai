@@ -236,4 +236,115 @@ class AuthServiceImplTest {
     void sha256Hex_shouldProduceDifferentHashesForDifferentInputs() {
         assertThat(AuthServiceImpl.sha256Hex("a")).isNotEqualTo(AuthServiceImpl.sha256Hex("b"));
     }
+
+    // -------------------------------------------------------------------------
+    // Password reset — notification variable correctness
+    // -------------------------------------------------------------------------
+
+    @Test
+    void requestPasswordReset_shouldSendResetLinkVariable_notResetToken() {
+        // Arrange: user exists
+        var user = new UserAuthProjection(1L, "user@example.com", "hash", "ACTIVE", false);
+        when(userService.findByEmailForAuth("user@example.com")).thenReturn(Optional.of(user));
+        when(resetTokenRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        com.attendai.core.auth.dto.PasswordResetRequest req =
+                new com.attendai.core.auth.dto.PasswordResetRequest();
+        req.setEmail("user@example.com");
+
+        // Act
+        authService.requestPasswordReset(req);
+
+        // Assert: notification is sent with 'resetLink' key (matches {{resetLink}} template)
+        org.mockito.ArgumentCaptor<com.attendai.core.notification.dto.SendNotificationRequest>
+                captor = org.mockito.ArgumentCaptor.forClass(
+                        com.attendai.core.notification.dto.SendNotificationRequest.class);
+        verify(notificationService).send(captor.capture());
+
+        var sent = captor.getValue();
+        assertThat(sent.getVariables()).containsKey("resetLink");
+        assertThat(sent.getVariables()).doesNotContainKey("resetToken");
+    }
+
+    @Test
+    void requestPasswordReset_shouldBuildResetLinkWithToken() {
+        var user = new UserAuthProjection(2L, "admin@example.com", "hash", "ACTIVE", false);
+        when(userService.findByEmailForAuth("admin@example.com")).thenReturn(Optional.of(user));
+        when(resetTokenRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        com.attendai.core.auth.dto.PasswordResetRequest req =
+                new com.attendai.core.auth.dto.PasswordResetRequest();
+        req.setEmail("admin@example.com");
+        authService.requestPasswordReset(req);
+
+        org.mockito.ArgumentCaptor<com.attendai.core.notification.dto.SendNotificationRequest>
+                captor = org.mockito.ArgumentCaptor.forClass(
+                        com.attendai.core.notification.dto.SendNotificationRequest.class);
+        verify(notificationService).send(captor.capture());
+
+        String resetLink = captor.getValue().getVariables().get("resetLink");
+        // Link must include the frontend base URL and a non-blank token
+        assertThat(resetLink).startsWith("http://localhost:3000/auth/password-reset/confirm?token=");
+        // Token query param must be non-blank
+        String token = resetLink.substring(resetLink.indexOf("?token=") + 7);
+        assertThat(token).isNotBlank();
+    }
+
+    @Test
+    void requestPasswordReset_shouldUseFirstAllowedOriginAsBaseUrl() {
+        // Override allowed origins to verify URL construction
+        securityProperties.setAllowedOrigins(List.of("https://app.myschool.com"));
+
+        var user = new UserAuthProjection(3L, "test@example.com", "hash", "ACTIVE", false);
+        when(userService.findByEmailForAuth("test@example.com")).thenReturn(Optional.of(user));
+        when(resetTokenRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        com.attendai.core.auth.dto.PasswordResetRequest req =
+                new com.attendai.core.auth.dto.PasswordResetRequest();
+        req.setEmail("test@example.com");
+        authService.requestPasswordReset(req);
+
+        org.mockito.ArgumentCaptor<com.attendai.core.notification.dto.SendNotificationRequest>
+                captor = org.mockito.ArgumentCaptor.forClass(
+                        com.attendai.core.notification.dto.SendNotificationRequest.class);
+        verify(notificationService).send(captor.capture());
+
+        String resetLink = captor.getValue().getVariables().get("resetLink");
+        assertThat(resetLink).startsWith("https://app.myschool.com/auth/password-reset/confirm?token=");
+    }
+
+    @Test
+    void requestPasswordReset_shouldSendToCorrectTypeCodeAndChannel() {
+        var user = new UserAuthProjection(4L, "u@example.com", "hash", "ACTIVE", false);
+        when(userService.findByEmailForAuth("u@example.com")).thenReturn(Optional.of(user));
+        when(resetTokenRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        com.attendai.core.auth.dto.PasswordResetRequest req =
+                new com.attendai.core.auth.dto.PasswordResetRequest();
+        req.setEmail("u@example.com");
+        authService.requestPasswordReset(req);
+
+        org.mockito.ArgumentCaptor<com.attendai.core.notification.dto.SendNotificationRequest>
+                captor = org.mockito.ArgumentCaptor.forClass(
+                        com.attendai.core.notification.dto.SendNotificationRequest.class);
+        verify(notificationService).send(captor.capture());
+
+        assertThat(captor.getValue().getTypeCode()).isEqualTo("AUTH_PASSWORD_RESET");
+        assertThat(captor.getValue().getChannels()).containsExactly("EMAIL");
+        assertThat(captor.getValue().getRecipientUserId()).isEqualTo(4L);
+    }
+
+    @Test
+    void requestPasswordReset_shouldDoNothing_whenEmailUnknown() {
+        when(userService.findByEmailForAuth("nobody@example.com")).thenReturn(Optional.empty());
+
+        com.attendai.core.auth.dto.PasswordResetRequest req =
+                new com.attendai.core.auth.dto.PasswordResetRequest();
+        req.setEmail("nobody@example.com");
+
+        // Must not throw — always returns 200 to prevent email enumeration
+        authService.requestPasswordReset(req);
+
+        verify(notificationService, never()).send(any());
+    }
 }

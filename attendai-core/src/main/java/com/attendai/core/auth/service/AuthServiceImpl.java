@@ -250,11 +250,18 @@ public class AuthServiceImpl implements AuthService {
 
         // Send notification (fire-and-forget — never expose failure)
         try {
+            // Build the password-reset link the user will click.
+            // Uses the first configured CORS allowed origin as the frontend base URL.
+            String frontendBaseUrl = securityProperties.getAllowedOrigins().isEmpty()
+                    ? "http://localhost:3000"
+                    : securityProperties.getAllowedOrigins().get(0);
+            String resetLink = frontendBaseUrl + "/auth/password-reset/confirm?token=" + rawToken;
+
             notificationService.send(SendNotificationRequest.builder()
                     .recipientUserId(user.id())
                     .typeCode("AUTH_PASSWORD_RESET")
                     .channels(List.of("EMAIL"))
-                    .variables(Map.of("resetToken", rawToken))
+                    .variables(Map.of("resetLink", resetLink))
                     .build());
         } catch (Exception e) {
             log.error("Failed to send password reset notification for userId={}: {}", user.id(), e.getMessage());

@@ -211,6 +211,7 @@ public class DailyAttendanceServiceImpl implements DailyAttendanceService {
                         notificationService.send(SendNotificationRequest.builder()
                                 .recipientUserId(student.getUserId())
                                 .typeCode(NOTIF_TYPE)
+                                .channels(List.of("EMAIL", "IN_APP"))
                                 .variables(Map.of("date", today.toString()))
                                 .build());
                     }

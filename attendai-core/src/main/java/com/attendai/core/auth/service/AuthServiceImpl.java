@@ -65,6 +65,7 @@ public class AuthServiceImpl implements AuthService {
     private final NotificationService   notificationService;
     private final AuditService          auditService;
     private final SecurityProperties    securityProperties;
+    private final LoginAttemptService   loginAttemptService;
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
@@ -78,6 +79,8 @@ public class AuthServiceImpl implements AuthService {
         var userOpt = userService.findByEmailForAuth(request.getEmail());
 
         if (userOpt.isEmpty() || !passwordEncoder.matches(request.getPassword(), userOpt.get().passwordHash())) {
+            // Increment failure counter if we found the user (avoid leaking existence)
+            userOpt.ifPresent(u -> loginAttemptService.recordFailure(u.id()));
             log.warn("Login failed for email: [REDACTED] | ip={}", ipAddress);
             auditService.log(AuditEventRequest.builder()
                     .actionCode("AUTH_LOGIN_FAILURE")
@@ -90,6 +93,19 @@ public class AuthServiceImpl implements AuthService {
 
         var user = userOpt.get();
 
+        // Brute-force lockout check — same generic message to prevent enumeration
+        if (loginAttemptService.isLockedOut(user.id())) {
+            log.warn("Login rejected — account temporarily locked | userId={} ip={}", user.id(), ipAddress);
+            auditService.log(AuditEventRequest.builder()
+                    .actionCode("AUTH_LOGIN_FAILURE")
+                    .module(AttendAIConstants.MODULE_CORE)
+                    .actorUserId(user.id())
+                    .ipAddress(ipAddress)
+                    .details("{\"reason\":\"account_temporarily_locked\"}")
+                    .build());
+            throw new UnauthorizedException("Invalid credentials");
+        }
+
         if (!user.isActive()) {
             log.warn("Login rejected — account not active | userId={}", user.id());
             auditService.log(AuditEventRequest.builder()
@@ -101,6 +117,9 @@ public class AuthServiceImpl implements AuthService {
                     .build());
             throw new UnauthorizedException("Invalid credentials");
         }
+
+        // Successful authentication — reset failure counter
+        loginAttemptService.recordSuccess(user.id());
 
         // Load roles + permissions
         List<String> roleCodes = roleService.findRolesByUserId(user.id())

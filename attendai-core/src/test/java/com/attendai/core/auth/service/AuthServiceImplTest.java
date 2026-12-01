@@ -49,18 +49,22 @@ class AuthServiceImplTest {
     @Mock NotificationService   notificationService;
     @Mock AuditService          auditService;
 
-    private final PasswordEncoder    passwordEncoder = new BCryptPasswordEncoder(4);
+    private final PasswordEncoder    passwordEncoder    = new BCryptPasswordEncoder(4);
     private final SecurityProperties securityProperties = new SecurityProperties();
+    // Real LoginAttemptService — tests exercise actual tracking logic
+    private final LoginAttemptService loginAttemptService = new LoginAttemptService(securityProperties);
 
     private AuthServiceImpl authService;
 
     @BeforeEach
     void setUp() {
+        loginAttemptService.clearAll(); // reset between tests
         authService = new AuthServiceImpl(
                 userService, roleService, permissionService,
                 jwtService, passwordEncoder,
                 refreshTokenRepository, resetTokenRepository,
-                notificationService, auditService, securityProperties);
+                notificationService, auditService, securityProperties,
+                loginAttemptService);
     }
 
     // -------------------------------------------------------------------------
@@ -465,5 +469,139 @@ class AuthServiceImplTest {
 
         // After password change and token refresh, flag clears
         assertThat(result.isMustChangePassword()).isFalse();
+    }
+
+    // -------------------------------------------------------------------------
+    // Brute-force / lockout integration tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    void login_shouldIncrementFailureCounter_whenPasswordWrong() {
+        String hash = passwordEncoder.encode("CorrectPass1");
+        var user = new UserAuthProjection(10L, "b@example.com", hash, "ACTIVE", false);
+        when(userService.findByEmailForAuth("b@example.com")).thenReturn(Optional.of(user));
+
+        LoginRequest req = new LoginRequest();
+        req.setEmail("b@example.com");
+        req.setPassword("WrongPass1");
+
+        assertThatThrownBy(() -> authService.login(req, "1.2.3.4"))
+                .isInstanceOf(UnauthorizedException.class)
+                .hasMessage("Invalid credentials");
+
+        assertThat(loginAttemptService.failureCount(10L)).isEqualTo(1);
+    }
+
+    @Test
+    void login_shouldLockOut_afterThresholdFailures() {
+        securityProperties.setMaxLoginAttempts(3);
+
+        String hash = passwordEncoder.encode("RealPass1");
+        var user = new UserAuthProjection(11L, "c@example.com", hash, "ACTIVE", false);
+        when(userService.findByEmailForAuth("c@example.com")).thenReturn(Optional.of(user));
+
+        LoginRequest req = new LoginRequest();
+        req.setEmail("c@example.com");
+        req.setPassword("WrongPass1");
+
+        // 3 failures — reaches threshold
+        for (int i = 0; i < 3; i++) {
+            assertThatThrownBy(() -> authService.login(req, "1.2.3.4"))
+                    .isInstanceOf(UnauthorizedException.class)
+                    .hasMessage("Invalid credentials");
+        }
+
+        assertThat(loginAttemptService.isLockedOut(11L)).isTrue();
+    }
+
+    @Test
+    void login_shouldReturn401SameMessage_whenAccountTemporarilyLocked() {
+        // Pre-lock the account
+        securityProperties.setMaxLoginAttempts(2);
+        loginAttemptService.recordFailure(12L);
+        loginAttemptService.recordFailure(12L); // now locked
+
+        String hash = passwordEncoder.encode("RealPass1");
+        // Provide CORRECT credentials — should still be blocked and return same 401
+        var user = new UserAuthProjection(12L, "d@example.com", hash, "ACTIVE", false);
+        when(userService.findByEmailForAuth("d@example.com")).thenReturn(Optional.of(user));
+
+        LoginRequest req = new LoginRequest();
+        req.setEmail("d@example.com");
+        req.setPassword("RealPass1"); // correct password
+
+        assertThatThrownBy(() -> authService.login(req, "1.2.3.4"))
+                .isInstanceOf(UnauthorizedException.class)
+                .hasMessage("Invalid credentials"); // same message — no enumeration leak
+    }
+
+    @Test
+    void login_shouldResetCounter_afterSuccessfulLogin() {
+        securityProperties.setMaxLoginAttempts(5);
+
+        String hash = passwordEncoder.encode("RealPass1");
+        var user = new UserAuthProjection(13L, "e@example.com", hash, "ACTIVE", false);
+        when(userService.findByEmailForAuth("e@example.com")).thenReturn(Optional.of(user));
+
+        // 2 failures
+        LoginRequest badReq = new LoginRequest();
+        badReq.setEmail("e@example.com");
+        badReq.setPassword("WrongPass1");
+        assertThatThrownBy(() -> authService.login(badReq, "ip")).isInstanceOf(UnauthorizedException.class);
+        assertThatThrownBy(() -> authService.login(badReq, "ip")).isInstanceOf(UnauthorizedException.class);
+        assertThat(loginAttemptService.failureCount(13L)).isEqualTo(2);
+
+        // Now succeed
+        when(roleService.findRolesByUserId(13L)).thenReturn(List.of());
+        when(permissionService.findPermissionCodesByUserId(13L)).thenReturn(List.of());
+        when(jwtService.generateAccessToken(anyLong(), anyString(), any(), any(), anyBoolean())).thenReturn("tok");
+        when(jwtService.generateRefreshToken(anyLong())).thenReturn("ref");
+        when(jwtService.getAccessTokenExpirySeconds()).thenReturn(900L);
+        when(refreshTokenRepository.countActiveByUserId(anyLong(), any())).thenReturn(0L);
+
+        LoginRequest goodReq = new LoginRequest();
+        goodReq.setEmail("e@example.com");
+        goodReq.setPassword("RealPass1");
+        authService.login(goodReq, "ip");
+
+        // Counter must be cleared
+        assertThat(loginAttemptService.failureCount(13L)).isEqualTo(0);
+        assertThat(loginAttemptService.isLockedOut(13L)).isFalse();
+    }
+
+    @Test
+    void login_shouldNotTrackFailures_whenEmailDoesNotExist() {
+        // Unknown email — no user to track, no NPE
+        when(userService.findByEmailForAuth("nobody@example.com")).thenReturn(Optional.empty());
+
+        LoginRequest req = new LoginRequest();
+        req.setEmail("nobody@example.com");
+        req.setPassword("Pass1");
+
+        assertThatThrownBy(() -> authService.login(req, "ip"))
+                .isInstanceOf(UnauthorizedException.class)
+                .hasMessage("Invalid credentials");
+        // No counter should have been incremented (no userId to track)
+        // This just verifies no exception is thrown — counter is 0 for any userId
+    }
+
+    @Test
+    void login_shouldNotApplyLockout_whenProtectionDisabled() {
+        securityProperties.setMaxLoginAttempts(0); // disabled
+
+        String hash = passwordEncoder.encode("RealPass1");
+        var user = new UserAuthProjection(14L, "f@example.com", hash, "ACTIVE", false);
+        when(userService.findByEmailForAuth("f@example.com")).thenReturn(Optional.of(user));
+
+        LoginRequest req = new LoginRequest();
+        req.setEmail("f@example.com");
+        req.setPassword("WrongPass1");
+
+        // 10 failures — no lockout should ever trigger
+        for (int i = 0; i < 10; i++) {
+            assertThatThrownBy(() -> authService.login(req, "ip"))
+                    .isInstanceOf(UnauthorizedException.class);
+        }
+        assertThat(loginAttemptService.isLockedOut(14L)).isFalse();
     }
 }

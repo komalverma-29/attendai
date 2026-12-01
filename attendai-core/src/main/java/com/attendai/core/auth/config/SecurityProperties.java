@@ -32,4 +32,16 @@ public class SecurityProperties {
      * not permitted in production.
      */
     private List<String> allowedOrigins = List.of("http://localhost:3000");
+
+    /**
+     * Maximum consecutive failed login attempts before an account is temporarily locked.
+     * Default: 5. Set to 0 to disable brute-force protection.
+     */
+    private int maxLoginAttempts = 5;
+
+    /**
+     * Duration in minutes for which an account is locked after reaching
+     * {@link #maxLoginAttempts} consecutive failures. Default: 15 minutes.
+     */
+    private int lockoutDurationMinutes = 15;
 }
